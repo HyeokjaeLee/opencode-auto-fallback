@@ -1,0 +1,116 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { FallbackConfig } from "@/config/types";
+import { cleanupSession } from "@/state/context-state";
+import { removeSession } from "@/state/session-state";
+import { setupV2 } from "@/v2";
+
+const hoisted = vi.hoisted(() => {
+  const config: FallbackConfig = {
+    enabled: true,
+    autoUpdate: false,
+    defaultFallback: ["zai/glm-5.1", "zai/glm-5.2"],
+    defaultLargeContextModel: false,
+    defaultMinContextRatio: 0.1,
+    agents: {
+      "v2-retry-agent": { fallback: ["zai/glm-5.1"] },
+      "v2-retry-agent-b": { fallback: ["zai/glm-5.2"] },
+    },
+    cooldownMs: 60000,
+    maxRetries: 2,
+    logging: false,
+  };
+  return { config };
+});
+
+vi.mock("@/config/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/config/config")>();
+  return { ...actual, loadConfig: vi.fn(() => hoisted.config) };
+});
+
+type RetryCallback = (event: RetryEvent) => Promise<void> | void;
+
+interface RetryEvent {
+  sessionID: string;
+  agent: string;
+  model: { providerID: string; id: string };
+  error: { type: string; message: string; status?: number };
+  attempt: number;
+  decision: { retry: false } | { retry: true; delay: number };
+}
+
+function createMockV2Context() {
+  const hooks: Record<string, RetryCallback> = {};
+  const switchModel = vi.fn().mockResolvedValue(undefined);
+  const prompt = vi.fn().mockResolvedValue(undefined);
+  return {
+    hooks,
+    switchModel,
+    prompt,
+    session: {
+      hook: vi.fn((name: string, callback: RetryCallback) => {
+        hooks[name] = callback;
+        return Promise.resolve({ dispose: vi.fn() });
+      }),
+      switchModel,
+      prompt,
+    },
+    event: {
+      subscribe: vi.fn(() => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.resolve({ done: true as const, value: undefined }),
+        }),
+      })),
+    },
+  };
+}
+
+function makeRetryEvent(overrides?: Partial<RetryEvent>): RetryEvent {
+  return {
+    sessionID: "ses_retry_test",
+    agent: "v2-retry-agent",
+    model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" },
+    error: { type: "provider.error", message: "Usage limit reached for free tier", status: 429 },
+    attempt: 1,
+    decision: { retry: false },
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanupSession("ses_retry_test");
+  removeSession("ses_retry_test");
+  vi.restoreAllMocks();
+});
+
+describe("V2 retry hook after fallback switch (issue #12)", () => {
+  it("keeps the request retryable so the original 429 is not surfaced to the caller", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx as never);
+
+    const event = makeRetryEvent();
+    await ctx.hooks.retry(event);
+
+    expect(ctx.switchModel).toHaveBeenCalledWith({
+      sessionID: "ses_retry_test",
+      model: { id: "glm-5.1", providerID: "zai" },
+    });
+    expect(event.decision).toEqual({ retry: true, delay: 0 });
+
+    cleanup();
+  });
+
+  it("does not retry when no fallback model could be applied", async () => {
+    const ctx = createMockV2Context();
+    ctx.switchModel.mockRejectedValue(new Error("model unavailable"));
+    const cleanup = await setupV2(ctx as never);
+
+    const event = makeRetryEvent({ agent: "v2-retry-agent-b" });
+    await ctx.hooks.retry(event);
+
+    expect(ctx.switchModel).toHaveBeenCalled();
+    expect(event.decision).toEqual({ retry: false });
+
+    cleanup();
+  });
+});

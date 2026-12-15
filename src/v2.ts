@@ -205,15 +205,13 @@ async function handleRetry(
   }
 
   if (isPermanentRateLimitMessage(error.message)) {
-    event.decision = { retry: false };
-    await triggerFallback(sessionID, event.agent, "Permanent rate limit", logger, ctx, config);
+    await switchAndRetry(sessionID, event, "Permanent rate limit", logger, ctx, config);
     return;
   }
 
   const decision = classifyError(error.status, undefined, false);
   if (decision.action === "immediate") {
-    event.decision = { retry: false };
-    await triggerFallback(sessionID, event.agent, "Immediate fallback", logger, ctx, config);
+    await switchAndRetry(sessionID, event, "Immediate fallback", logger, ctx, config);
     return;
   }
 
@@ -232,8 +230,24 @@ async function handleRetry(
   }
 
   resetBackoff(sessionID);
-  event.decision = { retry: false };
-  await triggerFallback(sessionID, event.agent, "Retries exhausted", logger, ctx, config);
+  await switchAndRetry(sessionID, event, "Retries exhausted", logger, ctx, config);
+}
+
+/**
+ * Switches to the next fallback model and keeps the failed request retryable
+ * when a model was applied, so the original provider error is not surfaced to
+ * the caller (issue #12).
+ */
+async function switchAndRetry(
+  sessionID: string,
+  event: V2SessionRetry,
+  reason: string,
+  logger: Logger,
+  ctx: V2ContextLike,
+  config: FallbackConfig,
+): Promise<void> {
+  const switched = await triggerFallback(sessionID, event.agent, reason, logger, ctx, config);
+  event.decision = switched ? { retry: true, delay: 0 } : { retry: false };
 }
 
 async function triggerFallback(
