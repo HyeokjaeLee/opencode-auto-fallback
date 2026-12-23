@@ -9,7 +9,7 @@ OpenCode plugin that automatically detects model errors and switches to a fallba
 - **Per-model timed cooldown**: failed models are skipped until cooldown expires
 - **Default‑retry safety net**: any unrecognized error is treated as retryable
 - **Zero config startup**: auto-generates `fallback.json` with sensible defaults on first run
-- **Toast notifications**: terminal toasts when fallback is triggered
+- **Fallback notices**: on V1, a short notice is added to the session when a fallback is triggered (toasts are only used for auto-update); V2 shows no notices
 - **Large context fallback**: automatically switches to a larger context model in-place when context fills up, then switches back after compaction with structured context preservation
 - **Auto-update toggle**: optional automatic update checks on startup (disabled by default)
 
@@ -36,7 +36,7 @@ OpenCode V2 does not expose `session.summarize`, `session.revert`, or `session.m
 | Prefill-not-supported recovery                          | ✅  | ❌ needs `revert`                      |
 | Compaction prompt injection                             | ✅  | ❌ no V2 compaction hook               |
 
-The V2 adapter maps the V1 hooks as follows: `chat.params` → `ctx.session.hook("context", …)`, `event` → `ctx.event.subscribe()`, and error handling → `ctx.session.hook("retry", …)` with `ctx.session.switchModel` + `ctx.session.prompt` for fallback. All configuration, cooldown, and logging behavior is shared between both runtimes.
+The V2 adapter maps the V1 hooks as follows: `chat.params` → `ctx.session.hook("context", …)`, `event` → `ctx.event.subscribe()`, and error handling → `ctx.session.hook("retry", …)` with `ctx.session.switchModel` + `ctx.session.prompt` for fallback. The configuration format and logging are shared between both runtimes; cooldown handling and fallback notices differ.
 
 ## Installation
 
@@ -245,10 +245,13 @@ The plugin detects errors through `session.error` events (structured `statusCode
 | --------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
 | **HTTP 401/402/403** (auth) | Status code in `IMMEDIATE_STATUS_CODES`              | Immediate fallback                                |
 | **Retryable errors**        | `isRetryable === true` from SDK                      | Backoff retry (2s → 4s → 8s…) then fallback       |
+| **Non-retryable errors**    | `isRetryable === false`, auth / model-not-found      | Immediate fallback                                |
 | **HTTP 429/5xx**            | Status code in `RETRYABLE_STATUS_CODES`              | Backoff retry then fallback                       |
 | **Permanent rate limit**    | Text patterns: "usage limit", "quota exceeded", etc. | Immediate fallback                                |
 | **Transient errors**        | Text patterns: "rate limit", "overloaded", etc.      | Allow SDK retry up to `maxRetries`, then fallback |
 | **Unknown errors**          | Default classification                               | Backoff retry then fallback _(safety net)_        |
+
+On OpenCode V2, the retry hook provides no `isRetryable` flag: HTTP 401/402/403 and permanent rate-limit messages fall back immediately, and everything else gets backoff retry, then fallback. The transient text patterns are not used on V2.
 
 ### Retry Flow
 
