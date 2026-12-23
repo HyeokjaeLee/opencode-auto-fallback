@@ -26,7 +26,12 @@ export const PERMANENT_RATE_LIMIT_PATTERNS: readonly string[] = [
   "quota exceeded",
   "credit balance",
   "billing",
+  // OpenCode Go plan gate, served as HTTP 429 once the free tier is used up (issue #14).
+  "switch to an opencode go model",
 ];
+
+/** Hard cap on V2 fallback switches within one fallback run of a session (issue #14). */
+export const MAX_V2_FALLBACK_SWITCHES = 10;
 
 export const UNSUPPORTED_CONTENT_PATTERNS: readonly string[] = [
   "functionality not supported",
