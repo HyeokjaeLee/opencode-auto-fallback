@@ -6,7 +6,7 @@ OpenCode plugin that automatically detects model errors and switches to a fallba
 
 - **Two-tier classification**: immediate fallback for auth errors, exponential backoff retry for rate limits and transient failures — detected via structured SDK error types, not text matching
 - **Unified agent config**: per-agent fallback chains, large context models, and thresholds in a single `agents` map with inheritance
-- **Per-model timed cooldown**: failed models are skipped until cooldown expires
+- **Per-model timed cooldown**: failed models are skipped until cooldown expires (V1 marks a model after immediate fallbacks, V2 after every fallback)
 - **Default‑retry safety net**: any unrecognized error is treated as retryable
 - **Zero config startup**: auto-generates `fallback.json` with sensible defaults on first run
 - **Toast notifications**: terminal toasts when fallback is triggered
@@ -98,7 +98,7 @@ On first run, a default config is auto-created at `~/.config/opencode/fallback.j
 | `defaultLargeContextModel` | `string \| false`             | `false` | Model to switch to when an agent's context window fills up. Inherited by agents without their own `largeContextModel`. Set `false` to disable by default. |
 | `defaultMinContextRatio`   | `number`                      | `0.1`   | Minimum fractional increase in context window required to trigger large context fallback (default 10%). Inherited by agents without their own value.      |
 | `agents`                   | `Record<string, AgentConfig>` | `{}`    | Per-agent configuration. Key is agent name (matched case-insensitively, whitespace ignored). See [Agent Config](#agent-config) below.                     |
-| `cooldownMs`               | `number`                      | `60000` | Cooldown duration in milliseconds after immediate fallback. Prevents rapid re-triggering on the same model.                                               |
+| `cooldownMs`               | `number`                      | `60000` | Cooldown in milliseconds after a fallback. V1 applies it after immediate fallbacks; V2 after every fallback (minimum 1000 ms).                            |
 | `maxRetries`               | `number`                      | `2`     | Maximum backoff retry attempts before switching to the fallback chain. Exponential: 2s → 4s → 8s….                                                        |
 | `logging`                  | `boolean`                     | `false` | Enable file-based logging to `~/.local/share/opencode/log/fallback.log`.                                                                                  |
 
@@ -264,9 +264,11 @@ Immediate fallback errors (quota, auth) skip retries entirely and go straight to
 
 ### Fallback Chain
 
-The plugin tries each model in the chain sequentially. Models in cooldown are automatically skipped. If all models are exhausted, the error is logged and a critical toast is shown.
+The plugin tries each model in the chain sequentially. Models in cooldown are automatically skipped. If all models are exhausted, the error is logged; on V1 a notice is also added to the session.
 
 When an agent has its own `fallback` chain, that chain is used as-is; `defaultFallback` applies only to agents without an explicit chain. Listing an agent in `agents` — even with only a `fallback` chain and no `largeContextModel` — is enough to activate its chain and keep its agent identity on re-sends.
+
+**V2 loop guards**: on OpenCode V2, while the cooldown is active, errors from the model just left are not retried. Models already tried in a fallback run are skipped, and a run is capped at 10 model switches; after that the error surfaces. A new run starts after the cooldown expires.
 
 ### Compatibility with Other Fallback Plugins
 
