@@ -18,6 +18,17 @@ const returnDeferred = new Set<string>();
 const syntheticPromptActive = new Set<string>();
 const selfCompactionInFlight = new Set<string>();
 const nativeCompactionInFlight = new Set<string>();
+/**
+ * V2 fallback run per session: models already tried (failed or switched to),
+ * models that failed, and switches made since the run started. A run ends when
+ * the session cooldown expires without a new switch.
+ */
+interface FallbackRun {
+  readonly tried: Set<string>;
+  readonly failed: Set<string>;
+  switches: number;
+}
+const fallbackRuns = new Map<string, FallbackRun>();
 /** Sessions the plugin itself aborted — lets session.error attribute MessageAbortedError. */
 const pluginAbortedSessions = new Map<string, number>();
 
@@ -123,6 +134,19 @@ export function getSessionCooldownModel(
 
 export function deleteSessionCooldownModel(sessionID: string): void {
   sessionCooldownModel.delete(sessionID);
+}
+
+export function getFallbackRun(sessionID: string): FallbackRun {
+  let run = fallbackRuns.get(sessionID);
+  if (!run) {
+    run = { tried: new Set<string>(), failed: new Set<string>(), switches: 0 };
+    fallbackRuns.set(sessionID, run);
+  }
+  return run;
+}
+
+export function resetFallbackRun(sessionID: string): void {
+  fallbackRuns.delete(sessionID);
 }
 
 export function setSessionOriginalAgent(sessionID: string, agent: string): void {
@@ -248,6 +272,7 @@ export function cleanupSession(sessionID: string): void {
   selfCompactionInFlight.delete(sessionID);
   nativeCompactionInFlight.delete(sessionID);
   pluginAbortedSessions.delete(sessionID);
+  fallbackRuns.delete(sessionID);
 }
 
 export function setRegisteredAgents(agents: string[]): void {

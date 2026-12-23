@@ -23,25 +23,30 @@
  */
 
 import { getFallbackChain, getRegisteredAgentNames, loadConfig } from "@/config/config";
-import { BACKOFF_BASE_MS, LARGE_CONTEXT_CONTINUATION } from "@/config/constants";
+import {
+  BACKOFF_BASE_MS,
+  LARGE_CONTEXT_CONTINUATION,
+  MAX_V2_FALLBACK_SWITCHES,
+} from "@/config/constants";
 import type { FallbackConfig, FallbackModel } from "@/config/types";
 import { classifyError, isPermanentRateLimitMessage } from "@/core/decision";
 import {
   cleanupSession,
   getAndClearFallbackParams,
-  getCurrentModel,
+  getFallbackRun,
+  getSessionCooldownModel,
   getSessionOriginalAgent,
-  hasModelChanged,
   isRegisteredAgent,
+  resetFallbackRun,
   setActiveFallbackParams,
   setCurrentModel,
   setRegisteredAgents,
+  setSessionCooldownModel,
   setSessionOriginalAgent,
 } from "@/state/context-state";
 import { isModelInCooldown, markModelCooldown } from "@/state/provider-state";
 import {
   activateCooldown,
-  deactivateCooldown,
   incrementBackoff,
   isCooldownActive,
   resetBackoff,
@@ -168,11 +173,9 @@ function handleContext(event: V2SessionContext, logger: Logger): void {
     setSessionOriginalAgent(event.sessionID, event.agent);
   }
 
-  const { changed } = hasModelChanged(event.sessionID, event.model.providerID, event.model.id);
+  // A model change must not clear the session cooldown: the plugin's own switch
+  // lands here too, and clearing it there disabled the loop guard (issue #14).
   setCurrentModel(event.sessionID, event.model.providerID, event.model.id);
-  if (changed) {
-    deactivateCooldown(event.sessionID);
-  }
 
   const fallback = getAndClearFallbackParams(event.sessionID);
   if (!fallback) return;
@@ -199,9 +202,24 @@ async function handleRetry(
 ): Promise<void> {
   const { sessionID, error } = event;
 
+  const failedModel = { providerID: event.model.providerID, modelID: event.model.id };
+
   if (isCooldownActive(sessionID)) {
-    event.decision = { retry: false };
-    return;
+    // During the cooldown, errors from models that already failed in this run
+    // are not acted on: they are late errors, or another actor put a failing
+    // model back and switching away again would only loop (issue #14). Errors
+    // from any other model, such as the fallback itself failing, still advance
+    // the chain.
+    const failedInRun = getFallbackRun(sessionID).failed.has(formatModelKey(failedModel));
+    if (failedInRun || !getSessionCooldownModel(sessionID)) {
+      event.decision = { retry: false };
+      await logger.warn("V2 error from a model that already failed, not retrying during cooldown", {
+        sessionID,
+        model: formatModelKey(failedModel),
+        status: error.status,
+      });
+      return;
+    }
   }
 
   if (isPermanentRateLimitMessage(error.message)) {
@@ -246,24 +264,58 @@ async function switchAndRetry(
   ctx: V2ContextLike,
   config: FallbackConfig,
 ): Promise<void> {
-  const switched = await triggerFallback(sessionID, event.agent, reason, logger, ctx, config);
+  const failedModel = { providerID: event.model.providerID, modelID: event.model.id };
+  const switched = await triggerFallback(
+    sessionID,
+    event.agent,
+    failedModel,
+    reason,
+    logger,
+    ctx,
+    config,
+  );
   event.decision = switched ? { retry: true, delay: 0 } : { retry: false };
 }
 
+/**
+ * Switches the session to the next model of its fallback chain. The failed
+ * model is the one the retry event reports, not the last model the plugin saw:
+ * another actor may have changed it in between (issue #14). Models already tried
+ * in the current run are skipped and the run is capped, so the walk always ends.
+ */
 async function triggerFallback(
   sessionID: string,
   agent: string,
+  failedModel: { providerID: string; modelID: string },
   reason: string,
   logger: Logger,
   ctx: V2ContextLike,
   config: FallbackConfig,
 ): Promise<boolean> {
-  const currentModel = getCurrentModel(sessionID);
   const originalAgent = getSessionOriginalAgent(sessionID) ?? agent;
 
-  activateCooldown(sessionID, config.cooldownMs);
-  if (currentModel) {
-    markModelCooldown(currentModel.providerID, currentModel.modelID, config.cooldownMs);
+  // A fallback after the cooldown has expired starts a new run.
+  if (!isCooldownActive(sessionID)) {
+    resetFallbackRun(sessionID);
+  }
+  const run = getFallbackRun(sessionID);
+  const failedKey = formatModelKey(failedModel);
+  run.tried.add(failedKey);
+  run.failed.add(failedKey);
+
+  // A zero cooldown would disable the loop guards; keep a floor.
+  const cooldownMs = Math.max(config.cooldownMs, 1000);
+  activateCooldown(sessionID, cooldownMs);
+  setSessionCooldownModel(sessionID, failedModel.providerID, failedModel.modelID);
+  markModelCooldown(failedModel.providerID, failedModel.modelID, cooldownMs);
+
+  if (run.switches >= MAX_V2_FALLBACK_SWITCHES) {
+    await logger.error("V2 fallback switch cap reached", {
+      sessionID,
+      switches: run.switches,
+      cap: MAX_V2_FALLBACK_SWITCHES,
+    });
+    return false;
   }
 
   const chain = getFallbackChain(config, originalAgent);
@@ -273,15 +325,22 @@ async function triggerFallback(
   }
 
   for (const model of chain) {
-    if (isModelInCooldown(model.providerID, model.modelID)) {
+    const key = formatModelKey(model);
+    if (run.tried.has(key) || isModelInCooldown(model.providerID, model.modelID)) {
       continue;
     }
+    run.tried.add(key);
     if (await applyFallbackModel(sessionID, model, reason, logger, ctx)) {
+      run.switches++;
       return true;
     }
   }
 
-  await logger.error("V2 fallback chain exhausted", { sessionID, chainLength: chain.length });
+  await logger.error("V2 fallback chain exhausted", {
+    sessionID,
+    chainLength: chain.length,
+    tried: [...run.tried],
+  });
   return false;
 }
 
@@ -345,7 +404,6 @@ function handleEvent(event: V2Event): void {
       const model = readModelRef(event.data);
       if (sessionID && model) {
         setCurrentModel(sessionID, model.providerID, model.id);
-        deactivateCooldown(sessionID);
       }
       break;
     }
