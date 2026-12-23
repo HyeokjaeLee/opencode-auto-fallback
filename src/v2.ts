@@ -53,7 +53,7 @@ import {
 } from "@/state/session-state";
 import { serializeError } from "@/utils/error";
 import { createLogger } from "@/utils/log";
-import { formatModelKey, isSameModel } from "@/utils/model";
+import { formatModelKey } from "@/utils/model";
 import type { Logger } from "@/utils/session-utils";
 
 /** Stable identifier reported to OpenCode V2. Also scopes plugin storage. */
@@ -205,14 +205,15 @@ async function handleRetry(
   const failedModel = { providerID: event.model.providerID, modelID: event.model.id };
 
   if (isCooldownActive(sessionID)) {
-    // During the cooldown, errors from the model we just left are not acted on:
-    // they are late errors, or another actor put the failing model back and
-    // switching away again would only loop (issue #14). Errors from any other
-    // model, such as the fallback itself failing, still advance the chain.
-    const leftModel = getSessionCooldownModel(sessionID);
-    if (!leftModel || isSameModel(leftModel, failedModel)) {
+    // During the cooldown, errors from models that already failed in this run
+    // are not acted on: they are late errors, or another actor put a failing
+    // model back and switching away again would only loop (issue #14). Errors
+    // from any other model, such as the fallback itself failing, still advance
+    // the chain.
+    const failedInRun = getFallbackRun(sessionID).failed.has(formatModelKey(failedModel));
+    if (failedInRun || !getSessionCooldownModel(sessionID)) {
       event.decision = { retry: false };
-      await logger.warn("V2 error from the model just left, not retrying during cooldown", {
+      await logger.warn("V2 error from a model that already failed, not retrying during cooldown", {
         sessionID,
         model: formatModelKey(failedModel),
         status: error.status,
@@ -298,7 +299,9 @@ async function triggerFallback(
     resetFallbackRun(sessionID);
   }
   const run = getFallbackRun(sessionID);
-  run.tried.add(formatModelKey(failedModel));
+  const failedKey = formatModelKey(failedModel);
+  run.tried.add(failedKey);
+  run.failed.add(failedKey);
 
   // A zero cooldown would disable the loop guards; keep a floor.
   const cooldownMs = Math.max(config.cooldownMs, 1000);

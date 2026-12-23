@@ -268,7 +268,7 @@ The plugin tries each model in the chain sequentially. Models in cooldown are au
 
 When an agent has its own `fallback` chain, that chain is used as-is; `defaultFallback` applies only to agents without an explicit chain. Listing an agent in `agents` — even with only a `fallback` chain and no `largeContextModel` — is enough to activate its chain and keep its agent identity on re-sends.
 
-**V2 loop guards**: on OpenCode V2, while the cooldown is active, errors from the model just left are not retried. Models already tried in a fallback run are skipped, and a run is capped at 10 model switches; after that the error surfaces. A new run starts after the cooldown expires.
+**V2 loop guards**: on OpenCode V2, while the cooldown is active, errors from models that already failed in the current fallback run are not retried. Models already tried in a fallback run are skipped, and a run is capped at 10 model switches; after that the error surfaces. A new run starts after the cooldown expires.
 
 ### Compatibility with Other Fallback Plugins
 

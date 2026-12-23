@@ -22,6 +22,7 @@ const hoisted = vi.hoisted(() => {
         fallback: Array.from({ length: 14 }, (_, i) => `loope/m${i + 1}`),
       },
       "loop-f": { fallback: ["loopf/m1", "loopf/m2"] },
+      "loop-g": { fallback: ["loopg/m1", "loopg/m2", "loopg/m3"] },
     },
     cooldownMs: 60000,
     maxRetries: 2,
@@ -175,6 +176,25 @@ describe("V2 fallback loop guards (issue #14)", () => {
 
     expect(second.decision).toEqual({ retry: true, delay: 0 });
     expect(switchedTo(ctx)).toEqual(["loopc/m1", "loopc/m2"]);
+
+    cleanup();
+  });
+
+  it("ignores errors from any model that already failed in the run", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx);
+
+    await ctx.retry(retryEvent("loop-g", "primary-g/model"));
+    await ctx.retry(retryEvent("loop-g", "loopg/m1"));
+    expect(switchedTo(ctx)).toEqual(["loopg/m1", "loopg/m2"]);
+
+    // A late error from the first failed model, or another plugin putting it back,
+    // must not cause one more switch even though it is not the model just left.
+    const late = retryEvent("loop-g", "primary-g/model");
+    await ctx.retry(late);
+
+    expect(late.decision).toEqual({ retry: false });
+    expect(switchedTo(ctx)).toEqual(["loopg/m1", "loopg/m2"]);
 
     cleanup();
   });

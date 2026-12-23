@@ -19,11 +19,13 @@ const syntheticPromptActive = new Set<string>();
 const selfCompactionInFlight = new Set<string>();
 const nativeCompactionInFlight = new Set<string>();
 /**
- * V2 fallback run per session: models already tried and switches made since the
- * run started. A run ends when the session cooldown expires without a new switch.
+ * V2 fallback run per session: models already tried (failed or switched to),
+ * models that failed, and switches made since the run started. A run ends when
+ * the session cooldown expires without a new switch.
  */
 interface FallbackRun {
   readonly tried: Set<string>;
+  readonly failed: Set<string>;
   switches: number;
 }
 const fallbackRuns = new Map<string, FallbackRun>();
@@ -137,7 +139,7 @@ export function deleteSessionCooldownModel(sessionID: string): void {
 export function getFallbackRun(sessionID: string): FallbackRun {
   let run = fallbackRuns.get(sessionID);
   if (!run) {
-    run = { tried: new Set<string>(), switches: 0 };
+    run = { tried: new Set<string>(), failed: new Set<string>(), switches: 0 };
     fallbackRuns.set(sessionID, run);
   }
   return run;
