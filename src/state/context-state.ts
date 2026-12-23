@@ -244,7 +244,6 @@ export function consumePluginAbortMark(sessionID: string): boolean {
 /** Clears the mark when the abort request itself failed (no MessageAbortedError will follow). */
 export function clearPluginAbortMark(sessionID: string): void {
   pluginAbortedSessions.delete(sessionID);
-  fallbackRuns.delete(sessionID);
 }
 
 export function getRecoveryModel(sessionID: string): ResolvedModel | undefined {
@@ -271,6 +270,7 @@ export function cleanupSession(sessionID: string): void {
   selfCompactionInFlight.delete(sessionID);
   nativeCompactionInFlight.delete(sessionID);
   pluginAbortedSessions.delete(sessionID);
+  fallbackRuns.delete(sessionID);
 }
 
 export function setRegisteredAgents(agents: string[]): void {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FallbackConfig } from "@/config/types";
 import { isPermanentRateLimitMessage } from "@/core/decision";
-import { cleanupSession } from "@/state/context-state";
+import { cleanupSession, getFallbackRun } from "@/state/context-state";
 import { removeSession } from "@/state/session-state";
 import { setupV2 } from "@/v2";
 
@@ -233,6 +233,20 @@ describe("V2 fallback loop guards (issue #14)", () => {
     expect(switchedTo(ctx)).toEqual(["loopf/m1", "loopf/m2", "loopf/m1"]);
 
     cleanup();
+  });
+});
+
+describe("fallback run state cleanup (issue #14)", () => {
+  it("drops the run when the session is cleaned up", () => {
+    const run = getFallbackRun(SESSION);
+    run.tried.add("loopx/m1");
+    run.switches = 3;
+
+    cleanupSession(SESSION);
+
+    const fresh = getFallbackRun(SESSION);
+    expect(fresh.switches).toBe(0);
+    expect(fresh.tried.size).toBe(0);
   });
 });
 
