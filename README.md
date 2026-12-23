@@ -4,7 +4,7 @@ OpenCode plugin that automatically detects model errors and switches to a fallba
 
 ## Features
 
-- **Two-tier classification**: immediate fallback for auth errors, exponential backoff retry for rate limits and transient failures — detected via structured SDK error types, not text matching
+- **Two-tier classification**: immediate fallback for auth errors, exponential backoff retry for rate limits and transient failures, detected from structured SDK error data first, with text patterns for rate-limit messages
 - **Unified agent config**: per-agent fallback chains, large context models, and thresholds in a single `agents` map with inheritance
 - **Per-model timed cooldown**: failed models are skipped until cooldown expires
 - **Default‑retry safety net**: any unrecognized error is treated as retryable
@@ -26,15 +26,15 @@ The plugin ships a single package that supports **both** OpenCode V1 and V2 thro
 
 OpenCode V2 does not expose `session.summarize`, `session.revert`, or `session.messages` to plugins, and it has no direct equivalent for the V1 `experimental.session.compacting` hook. As a result, some features are **V1-only** on the V2 runtime:
 
-| Feature                                                 | V1  | V2                                     |
-| ------------------------------------------------------- | --- | -------------------------------------- |
-| Error classification + retry with backoff               | ✅  | ✅                                     |
-| Fallback chain on immediate errors (401/402/403, quota) | ✅  | ✅                                     |
-| Per-model timed cooldown                                | ✅  | ✅                                     |
-| Fallback model params (temperature, topP, maxTokens)    | ✅  | ✅                                     |
-| Large context model switching                           | ✅  | ❌ needs `summarize` + message history |
-| Prefill-not-supported recovery                          | ✅  | ❌ needs `revert`                      |
-| Compaction prompt injection                             | ✅  | ❌ no V2 compaction hook               |
+| Feature                                                                         | V1  | V2                                     |
+| ------------------------------------------------------------------------------- | --- | -------------------------------------- |
+| Error classification + retry with backoff                                       | ✅  | ✅                                     |
+| Fallback chain on immediate errors (401/402/403, quota)                         | ✅  | ✅                                     |
+| Per-model timed cooldown                                                        | ✅  | ✅                                     |
+| Fallback model params (temperature, topP, maxTokens, reasoningEffort, thinking) | ✅  | ✅                                     |
+| Large context model switching                                                   | ✅  | ❌ needs `summarize` + message history |
+| Prefill-not-supported recovery                                                  | ✅  | ❌ needs `revert`                      |
+| Compaction prompt injection                                                     | ✅  | ❌ no V2 compaction hook               |
 
 The V2 adapter maps the V1 hooks as follows: `chat.params` → `ctx.session.hook("context", …)`, `event` → `ctx.event.subscribe()`, and error handling → `ctx.session.hook("retry", …)` with `ctx.session.switchModel` + `ctx.session.prompt` for fallback. All configuration, cooldown, and logging behavior is shared between both runtimes.
 
@@ -100,7 +100,7 @@ On first run, a default config is auto-created at `~/.config/opencode/fallback.j
 | `agents`                   | `Record<string, AgentConfig>` | `{}`    | Per-agent configuration. Key is agent name (matched case-insensitively, whitespace ignored). See [Agent Config](#agent-config) below.                     |
 | `cooldownMs`               | `number`                      | `60000` | Cooldown duration in milliseconds after immediate fallback. Prevents rapid re-triggering on the same model.                                               |
 | `maxRetries`               | `number`                      | `2`     | Maximum backoff retry attempts before switching to the fallback chain. Exponential: 2s → 4s → 8s….                                                        |
-| `logging`                  | `boolean`                     | `false` | Enable file-based logging to `~/.local/share/opencode/log/fallback.log`.                                                                                  |
+| `logging`                  | `boolean`                     | `false` | Enable file-based logging to `$XDG_DATA_HOME/opencode/log/fallback.log` (default `~/.local/share/opencode/log/fallback.log`).                             |
 
 #### Agent Config
 
@@ -182,7 +182,7 @@ If the update fails, a toast notification appears with the manual update command
 
 ### Large Context Fallback
 
-When a large-context-**eligible** agent's context window fills up mid-task, the plugin automatically switches to a larger context model in the same session, continues work, then switches back after compaction. The switch triggers at **100% context usage** — the error handler catches the context overflow and switches immediately. The idle handler also checks at 100% as a safety net.
+When a large-context-**eligible** agent's context window fills up mid-task, the plugin automatically switches to a larger context model in the same session, continues work, then switches back after compaction. The switch triggers at **100% context usage**: the error handler catches the context overflow and switches immediately. The idle handler also checks at 95% of the model's input limit (`CONTEXT_THRESHOLD_RATIO`) as a safety net.
 
 **Setup**: Set `defaultLargeContextModel` or per-agent `largeContextModel` to a model with a larger context window than the agent's default model.
 
@@ -288,6 +288,9 @@ bun install
 
 # Type check
 tsc --noEmit
+
+# Typecheck + lint + format check
+bun run check
 
 # Build (tsup → dist/)
 bun run build

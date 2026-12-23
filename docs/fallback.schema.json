@@ -63,7 +63,7 @@
     },
     "logging": {
       "type": "boolean",
-      "description": "Enable file-based logging to ~/.local/share/opencode/log/fallback.log",
+      "description": "Enable file-based logging to $XDG_DATA_HOME/opencode/log/fallback.log (default ~/.local/share/opencode/log/fallback.log)",
       "default": false
     }
   },
