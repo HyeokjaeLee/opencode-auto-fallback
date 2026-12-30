@@ -36,7 +36,7 @@ OpenCode V2 does not expose `session.summarize`, `session.revert`, or `session.m
 | Prefill-not-supported recovery                                                  | ✅  | ❌ needs `revert`                      |
 | Compaction prompt injection                                                     | ✅  | ❌ no V2 compaction hook               |
 
-The V2 adapter maps the V1 hooks as follows: `chat.params` → `ctx.session.hook("context", …)`, `event` → `ctx.event.subscribe()`, and error handling → `ctx.session.hook("retry", …)` with `ctx.session.switchModel` + `ctx.session.prompt` for fallback. The configuration format and logging are shared between both runtimes; cooldown handling and fallback notices differ.
+The V2 adapter maps the V1 hooks as follows: `chat.params` → `ctx.session.hook("context", …)`, `event` → `ctx.event.subscribe()`, and error handling → `ctx.session.hook("retry", …)` with `ctx.session.switchModel` for fallback; the host then retries the failed request on the new model, so no continuation prompt is sent. The configuration format and logging are shared between both runtimes; cooldown handling and fallback notices differ.
 
 ## Installation
 

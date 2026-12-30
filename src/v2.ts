@@ -23,11 +23,7 @@
  */
 
 import { getFallbackChain, getRegisteredAgentNames, loadConfig } from "@/config/config";
-import {
-  BACKOFF_BASE_MS,
-  LARGE_CONTEXT_CONTINUATION,
-  MAX_V2_FALLBACK_SWITCHES,
-} from "@/config/constants";
+import { BACKOFF_BASE_MS, MAX_V2_FALLBACK_SWITCHES } from "@/config/constants";
 import type { FallbackConfig, FallbackModel } from "@/config/types";
 import { classifyError, isPermanentRateLimitMessage } from "@/core/decision";
 import {
@@ -123,7 +119,6 @@ export interface V2ContextLike {
   readonly session: {
     readonly hook: V2SessionHook;
     readonly switchModel: (input: { sessionID: string; model: V2ModelRef }) => Promise<void>;
-    readonly prompt: (input: { sessionID: string; text: string }) => Promise<unknown>;
   };
   readonly event: {
     readonly subscribe: (options?: { signal?: AbortSignal }) => AsyncIterable<V2Event>;
@@ -358,7 +353,8 @@ async function applyFallbackModel(
         ? { id: model.modelID, providerID: model.providerID, variant: model.variant }
         : { id: model.modelID, providerID: model.providerID };
     await ctx.session.switchModel({ sessionID, model: modelRef });
-    await ctx.session.prompt({ sessionID, text: LARGE_CONTEXT_CONTINUATION });
+    // No continuation prompt: the host honors decision.retry by re-sending the
+    // failed request on the new model, so a prompt would queue a second turn.
     await logger.info("V2 fallback switched model", {
       sessionID,
       model: formatModelKey(model),
