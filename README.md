@@ -6,7 +6,7 @@ OpenCode plugin that automatically detects model errors and switches to a fallba
 
 - **Two-tier classification**: immediate fallback for auth errors, exponential backoff retry for rate limits and transient failures, detected from structured SDK error data first, with text patterns for rate-limit messages
 - **Unified agent config**: per-agent fallback chains, large context models, and thresholds in a single `agents` map with inheritance
-- **Per-model timed cooldown**: failed models are skipped until cooldown expires (V1 marks a model after immediate fallbacks, V2 after every fallback)
+- **Per-model timed cooldown**: failed models are skipped until cooldown expires (V1 marks a model after immediate fallbacks and when its retries run out, V2 after every fallback)
 - **Default‑retry safety net**: any unrecognized error is treated as retryable
 - **Zero config startup**: auto-generates `fallback.json` with sensible defaults on first run
 - **Fallback notices**: on V1, a short notice is added to the session when a fallback is triggered (toasts are only used for auto-update); V2 shows no notices
@@ -98,7 +98,7 @@ On first run, a default config is auto-created at `~/.config/opencode/fallback.j
 | `defaultLargeContextModel` | `string \| false`             | `false` | Model to switch to when an agent's context window fills up. Inherited by agents without their own `largeContextModel`. Set `false` to disable by default. |
 | `defaultMinContextRatio`   | `number`                      | `0.1`   | Minimum fractional increase in context window required to trigger large context fallback (default 10%). Inherited by agents without their own value.      |
 | `agents`                   | `Record<string, AgentConfig>` | `{}`    | Per-agent configuration. Key is agent name (matched case-insensitively, whitespace ignored). See [Agent Config](#agent-config) below.                     |
-| `cooldownMs`               | `number`                      | `60000` | Cooldown in milliseconds after a fallback. V1 applies it after immediate fallbacks; V2 after every fallback (minimum 1000 ms).                            |
+| `cooldownMs`               | `number`                      | `60000` | Cooldown in milliseconds after a fallback. V1: after immediate fallbacks, and for a model whose retries ran out; V2: after every fallback (min 1000 ms).  |
 | `maxRetries`               | `number`                      | `2`     | Maximum backoff retry attempts before switching to the fallback chain. Exponential: 2s → 4s → 8s….                                                        |
 | `logging`                  | `boolean`                     | `false` | Enable file-based logging to `$XDG_DATA_HOME/opencode/log/fallback.log` (default `~/.local/share/opencode/log/fallback.log`).                             |
 
@@ -262,6 +262,8 @@ With the default `maxRetries: 2`:
 2nd failure → abort → wait 4s   → re-prompt with SAME model
 3rd failure → FALLBACK CHAIN: try next model in ordered list
 ```
+
+The model whose retries ran out is skipped by the chain until its cooldown expires, and a fallback model gets its own retries, so the chain moves on when the fallback model keeps failing too.
 
 Immediate fallback errors (quota, auth) skip retries entirely and go straight to the fallback chain.
 

@@ -25,7 +25,7 @@ import {
   buildPrefillRetryNotificationPart,
   buildSyntheticContinuationPart,
 } from "@/utils/fallback-notification";
-import { formatModelKey } from "@/utils/model";
+import { formatModelKey, isSameModel } from "@/utils/model";
 import type { Logger } from "@/utils/session-utils";
 import { revertLastAssistantMessage, showTuiNotification } from "@/utils/session-utils";
 import { prepareSessionForPrompt } from "@/utils/subagent";
@@ -162,6 +162,9 @@ export async function tryFallbackChain(
       });
       continue;
     }
+    // The model that just failed is never retried from here, even when its cooldown has
+    // already expired (cooldownMs: 0).
+    if (fromModel && isSameModel(fromModel, chain[i])) continue;
     await logger.info(`Trying fallback ${i + 1}/${chain.length}`, {
       sessionID,
       model: chain[i],
@@ -249,6 +252,9 @@ export async function handleRetry(
       sessionID,
     });
   } else {
+    // Without this the chain walk below picks the model whose retries just ran out again
+    // when it is in the chain, so a failing fallback model would be retried forever.
+    markModelCooldown(currentModel.providerID, currentModel.modelID, config.cooldownMs);
     await logger.info(`Retries exhausted (${backoffLevel}), starting fallback chain`, {
       sessionID,
     });

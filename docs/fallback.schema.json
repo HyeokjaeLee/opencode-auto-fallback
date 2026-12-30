@@ -51,7 +51,7 @@
     },
     "cooldownMs": {
       "type": "number",
-      "description": "Cooldown in milliseconds after a fallback (V1: after immediate fallbacks; V2: after every fallback, minimum 1000 ms)",
+      "description": "Cooldown in milliseconds after a fallback (V1: after immediate fallbacks, and for a model whose retries ran out; V2: after every fallback, minimum 1000 ms)",
       "default": 60000,
       "minimum": 0
     },
