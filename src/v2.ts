@@ -45,6 +45,7 @@ import {
   activateCooldown,
   incrementBackoff,
   isCooldownActive,
+  removeSession,
   resetBackoff,
 } from "@/state/session-state";
 import { serializeError } from "@/utils/error";
@@ -392,7 +393,10 @@ function handleEvent(event: V2Event): void {
   switch (event.type) {
     case "session.deleted": {
       const sessionID = readSessionID(event.data);
-      if (sessionID) cleanupSession(sessionID);
+      if (sessionID) {
+        cleanupSession(sessionID);
+        removeSession(sessionID);
+      }
       break;
     }
     case "session.model.selected": {
