@@ -47,6 +47,7 @@ import {
   isCooldownActive,
   removeSession,
   resetBackoff,
+  trackRetryAttempt,
 } from "@/state/session-state";
 import { serializeError } from "@/utils/error";
 import { createLogger } from "@/utils/log";
@@ -218,6 +219,9 @@ async function handleRetry(
     }
   }
 
+  // Ignored late errors above must not touch the backoff of the current request.
+  trackRetryAttempt(sessionID, event.attempt);
+
   if (isPermanentRateLimitMessage(error.message)) {
     await switchAndRetry(sessionID, event, "Permanent rate limit", logger, ctx, config);
     return;
@@ -243,7 +247,6 @@ async function handleRetry(
     return;
   }
 
-  resetBackoff(sessionID);
   await switchAndRetry(sessionID, event, "Retries exhausted", logger, ctx, config);
 }
 
@@ -260,6 +263,8 @@ async function switchAndRetry(
   ctx: V2ContextLike,
   config: FallbackConfig,
 ): Promise<void> {
+  // The next model starts with a fresh backoff, also after an immediate fallback.
+  resetBackoff(sessionID);
   const failedModel = { providerID: event.model.providerID, modelID: event.model.id };
   const switched = await triggerFallback(
     sessionID,

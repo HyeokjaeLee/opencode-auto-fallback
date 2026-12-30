@@ -99,7 +99,7 @@ On first run, a default config is auto-created at `~/.config/opencode/fallback.j
 | `defaultMinContextRatio`   | `number`                      | `0.1`   | Minimum fractional increase in context window required to trigger large context fallback (default 10%). Inherited by agents without their own value.      |
 | `agents`                   | `Record<string, AgentConfig>` | `{}`    | Per-agent configuration. Key is agent name (matched case-insensitively, whitespace ignored). See [Agent Config](#agent-config) below.                     |
 | `cooldownMs`               | `number`                      | `60000` | Cooldown in milliseconds after a fallback. V1: after immediate fallbacks, and for a model whose retries ran out; V2: after every fallback (min 1000 ms).  |
-| `maxRetries`               | `number`                      | `2`     | Maximum backoff retry attempts before switching to the fallback chain. Exponential: 2s → 4s → 8s….                                                        |
+| `maxRetries`               | `number`                      | `2`     | Maximum backoff retries per request before switching to the fallback chain. Exponential: 2s → 4s → 8s….                                                   |
 | `logging`                  | `boolean`                     | `false` | Enable file-based logging to `$XDG_DATA_HOME/opencode/log/fallback.log` (default `~/.local/share/opencode/log/fallback.log`).                             |
 
 #### Agent Config
@@ -263,7 +263,7 @@ With the default `maxRetries: 2`:
 3rd failure → FALLBACK CHAIN: try next model in ordered list
 ```
 
-The model whose retries ran out is skipped by the chain until its cooldown expires, and a fallback model gets its own retries, so the chain moves on when the fallback model keeps failing too.
+The count is per request: once an answer succeeds, the next failure starts again at 2s. The model whose retries ran out is skipped by the chain until its cooldown expires, and a fallback model gets its own retries, so the chain moves on when the fallback model keeps failing too.
 
 Immediate fallback errors (quota, auth) skip retries entirely and go straight to the fallback chain.
 

@@ -57,7 +57,7 @@
     },
     "maxRetries": {
       "type": "number",
-      "description": "Maximum retry attempts with exponential backoff before switching to fallback chain",
+      "description": "Maximum retry attempts per request with exponential backoff before switching to fallback chain",
       "default": 2,
       "minimum": 0
     },

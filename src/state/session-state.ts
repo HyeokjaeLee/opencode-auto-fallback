@@ -5,7 +5,13 @@ const sessions = new Map<string, SessionState>();
 function ensureState(sessionID: string): SessionState {
   let state = sessions.get(sessionID);
   if (!state) {
-    state = { fallbackActive: false, cooldownEndTime: 0, backoffLevel: 0, prefillRetryCount: 0 };
+    state = {
+      fallbackActive: false,
+      cooldownEndTime: 0,
+      backoffLevel: 0,
+      prefillRetryCount: 0,
+      lastRetryAttempt: 0,
+    };
     sessions.set(sessionID, state);
   }
   return state;
@@ -40,6 +46,18 @@ export function resetBackoff(sessionID: string): void {
   if (state) {
     state.backoffLevel = 0;
   }
+}
+
+/**
+ * Records the host's retry attempt number (V2). The host counts attempts per request, so an
+ * attempt that does not grow means a new request started: it gets a fresh backoff.
+ */
+export function trackRetryAttempt(sessionID: string, attempt: number): void {
+  const state = ensureState(sessionID);
+  if (attempt <= state.lastRetryAttempt) {
+    state.backoffLevel = 0;
+  }
+  state.lastRetryAttempt = attempt;
 }
 
 export function resetIfExpired(sessionID: string): boolean {

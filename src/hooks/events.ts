@@ -1,6 +1,7 @@
 import type { FallbackConfig } from "@/config/types";
 import type { Logger } from "@/utils/session-utils";
 
+import { handleMessageUpdated } from "./handle-message-updated";
 import { handleSessionCompacted } from "./handle-session-compacted";
 import { handleSessionDeleted } from "./handle-session-deleted";
 import { handleSessionError } from "./handle-session-error";
@@ -21,6 +22,8 @@ export function createEventHandler(config: FallbackConfig, logger: Logger, conte
       await handleSessionStatus(config, logger, context, event);
     } else if (event.type === "session.deleted") {
       await handleSessionDeleted(logger, event);
+    } else if (event.type === "message.updated") {
+      handleMessageUpdated(event);
     }
   };
 }

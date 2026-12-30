@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FallbackConfig } from "@/config/types";
-import { handleRetry } from "@/core/fallback";
+import { handleImmediate, handleRetry } from "@/core/fallback";
+import { createEventHandler } from "@/hooks/events";
 import { cleanupSession, setCurrentModel, setSessionOriginalAgent } from "@/state/context-state";
-import { removeSession } from "@/state/session-state";
+import { incrementBackoff, removeSession } from "@/state/session-state";
 
 import { createMockContext } from "./mocks";
 
@@ -66,6 +67,53 @@ describe("V1 fallback chain after retries run out", () => {
     await handleRetry(SESSION, config, noopLogger, context);
 
     expect(promptedModels(prompt)).toEqual(["c"]);
+  });
+});
+
+describe("V1 backoff reset", () => {
+  it("starts the backoff over after an immediate fallback", async () => {
+    incrementBackoff(SESSION);
+    incrementBackoff(SESSION);
+    setSessionOriginalAgent(SESSION, "build");
+    setCurrentModel(SESSION, "backoff-immediate", "a");
+
+    await handleImmediate(SESSION, makeConfig([]), noopLogger, createMockContext());
+
+    expect(incrementBackoff(SESSION)).toBe(1);
+  });
+
+  function messageUpdated(info: Record<string, unknown>) {
+    return {
+      event: {
+        type: "message.updated",
+        properties: { info: { id: "msg_1", sessionID: SESSION, role: "assistant", ...info } },
+      },
+    };
+  }
+
+  it("starts the backoff over after an answer completes without an error", async () => {
+    incrementBackoff(SESSION);
+    incrementBackoff(SESSION);
+    const handler = createEventHandler(makeConfig([]), noopLogger, createMockContext());
+
+    await handler(messageUpdated({ time: { created: 1, completed: 2 } }));
+
+    expect(incrementBackoff(SESSION)).toBe(1);
+  });
+
+  it("keeps the backoff when the answer ended with an error or is still streaming", async () => {
+    incrementBackoff(SESSION);
+    const handler = createEventHandler(makeConfig([]), noopLogger, createMockContext());
+
+    await handler(
+      messageUpdated({
+        time: { created: 1, completed: 2 },
+        error: { name: "APIError", data: { message: "rate limited" } },
+      }),
+    );
+    await handler(messageUpdated({ time: { created: 1 } }));
+
+    expect(incrementBackoff(SESSION)).toBe(2);
   });
 });
 

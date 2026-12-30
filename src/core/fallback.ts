@@ -288,6 +288,8 @@ export async function handleImmediate(
   }
 
   activateCooldown(sessionID, config.cooldownMs);
+  // The next model starts with a fresh backoff.
+  resetBackoff(sessionID);
   const currentModel = getCurrentModel(sessionID);
   const agent = getSessionOriginalAgent(sessionID);
 

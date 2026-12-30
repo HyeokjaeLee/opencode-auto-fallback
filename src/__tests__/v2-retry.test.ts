@@ -130,3 +130,66 @@ describe("V2 fallback continuation prompt", () => {
     cleanup();
   });
 });
+
+describe("V2 backoff per request", () => {
+  const rateLimit = { type: "provider.error", message: "Too many requests", status: 429 };
+
+  it("gives every new request its own retries", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx as never);
+
+    // Three separate requests, each hitting one 429 that its retry then clears. The host
+    // counts attempts per request, so each first retry arrives with attempt 2.
+    for (let request = 0; request < 3; request++) {
+      const event = makeRetryEvent({ error: rateLimit, attempt: 2 });
+      await ctx.hooks.retry(event);
+      expect(event.decision).toEqual({ retry: true, delay: 2000 });
+    }
+    expect(ctx.switchModel).not.toHaveBeenCalled();
+
+    cleanup();
+  });
+
+  it("still counts the retries of one request and then switches", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx as never);
+
+    const first = makeRetryEvent({ error: rateLimit, attempt: 2 });
+    await ctx.hooks.retry(first);
+    const second = makeRetryEvent({ error: rateLimit, attempt: 3 });
+    await ctx.hooks.retry(second);
+    const third = makeRetryEvent({ error: rateLimit, attempt: 4 });
+    await ctx.hooks.retry(third);
+
+    expect(first.decision).toEqual({ retry: true, delay: 2000 });
+    expect(second.decision).toEqual({ retry: true, delay: 4000 });
+    expect(ctx.switchModel).toHaveBeenCalledTimes(1);
+    expect(third.decision).toEqual({ retry: true, delay: 0 });
+
+    cleanup();
+  });
+
+  it("gives the next model fresh retries after an immediate fallback", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx as never);
+
+    await ctx.hooks.retry(makeRetryEvent({ error: rateLimit, attempt: 2 }));
+    await ctx.hooks.retry(
+      makeRetryEvent({
+        error: { type: "provider.error", message: "Forbidden", status: 403 },
+        attempt: 3,
+      }),
+    );
+    expect(ctx.switchModel).toHaveBeenCalledTimes(1);
+
+    const onFallback = makeRetryEvent({
+      model: { providerID: "zai", id: "glm-5.1" },
+      error: rateLimit,
+      attempt: 4,
+    });
+    await ctx.hooks.retry(onFallback);
+    expect(onFallback.decision).toEqual({ retry: true, delay: 2000 });
+
+    cleanup();
+  });
+});
