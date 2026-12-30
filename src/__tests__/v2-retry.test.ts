@@ -114,3 +114,19 @@ describe("V2 retry hook after fallback switch (issue #12)", () => {
     cleanup();
   });
 });
+
+describe("V2 fallback continuation prompt", () => {
+  it("sends no prompt after switching: the host retries the failed request itself", async () => {
+    const ctx = createMockV2Context();
+    const cleanup = await setupV2(ctx as never);
+
+    const event = makeRetryEvent();
+    await ctx.hooks.retry(event);
+
+    expect(ctx.switchModel).toHaveBeenCalledTimes(1);
+    expect(ctx.prompt).not.toHaveBeenCalled();
+    expect(event.decision).toEqual({ retry: true, delay: 0 });
+
+    cleanup();
+  });
+});
