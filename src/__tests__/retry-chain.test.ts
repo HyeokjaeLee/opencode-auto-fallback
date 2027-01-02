@@ -96,12 +96,12 @@ describe("V1 backoff reset", () => {
     incrementBackoff(SESSION);
     const handler = createEventHandler(makeConfig([]), noopLogger, createMockContext());
 
-    await handler(messageUpdated({ time: { created: 1, completed: 2 } }));
+    await handler(messageUpdated({ finish: "stop", time: { created: 1, completed: 2 } }));
 
     expect(incrementBackoff(SESSION)).toBe(1);
   });
 
-  it("keeps the backoff when the answer ended with an error or is still streaming", async () => {
+  it("keeps the backoff when the answer ended with an error, without a finish reason, or is still streaming", async () => {
     incrementBackoff(SESSION);
     const handler = createEventHandler(makeConfig([]), noopLogger, createMockContext());
 
@@ -111,6 +111,7 @@ describe("V1 backoff reset", () => {
         error: { name: "APIError", data: { message: "rate limited" } },
       }),
     );
+    await handler(messageUpdated({ finish: "unknown", time: { created: 1, completed: 2 } }));
     await handler(messageUpdated({ time: { created: 1 } }));
 
     expect(incrementBackoff(SESSION)).toBe(2);

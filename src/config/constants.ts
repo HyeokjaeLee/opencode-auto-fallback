@@ -33,6 +33,34 @@ export const PERMANENT_RATE_LIMIT_PATTERNS: readonly string[] = [
 /** Hard cap on V2 fallback switches within one fallback run of a session (issue #14). */
 export const MAX_V2_FALLBACK_SWITCHES = 10;
 
+/**
+ * Host-internal helper agents: the OpenCode built-in hidden agents (verified on 1.19.6)
+ * that run inside the user's session through the same hooks. They never own the session:
+ * they are not recorded as its original agent and never trigger the cut-stream refusal.
+ */
+export const INTERNAL_HELPER_AGENTS: ReadonlySet<string> = new Set([
+  "title",
+  "summary",
+  "compaction",
+]);
+
+/**
+ * Helper agents whose requests skip chat.params entirely. The compaction request keeps the
+ * model bookkeeping (current model, limits, model-change handling) that the large-context
+ * features rely on.
+ */
+export const SKIPPED_HELPER_AGENTS: ReadonlySet<string> = new Set(["title", "summary"]);
+
+/** Tool name the host assigns to a tool call whose arguments did not parse (truncated stream). */
+export const INVALID_TOOL_NAME = "invalid";
+
+/**
+ * Marker of the error raised from chat.params once a model ended more responses than
+ * maxRetries without a finish reason. The host reports it back as session.error.
+ */
+export const CUT_STREAM_ERROR_MARKER =
+  "[opencode-auto-fallback] stream ended without a finish reason";
+
 export const UNSUPPORTED_CONTENT_PATTERNS: readonly string[] = [
   "functionality not supported",
   "unsupported content type",

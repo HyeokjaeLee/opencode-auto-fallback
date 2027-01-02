@@ -3,6 +3,7 @@ import type { FallbackConfig } from "@/config/types";
 import {
   classifyError,
   isContextOverflowError,
+  isCutStreamLimitMessage,
   isPermanentRateLimitMessage,
   isPrefillNotSupportedError,
   isUnsupportedContentError,
@@ -232,6 +233,17 @@ export async function handleSessionError(
       await logger.warn("Compaction failed but no model to retry, clearing phase", { sessionID });
       deleteLargeContextPhase(sessionID);
     }
+    return;
+  }
+
+  // Raised by this plugin from chat.params after the host re-requested a model that kept
+  // ending responses without a finish reason: those were the retries, go straight to the chain.
+  if (err.data.message && isCutStreamLimitMessage(err.data.message)) {
+    await logger.info("Too many responses without a finish reason, falling back immediately", {
+      sessionID,
+      message: err.data.message,
+    });
+    await handleImmediate(sessionID, config, logger, context);
     return;
   }
 
