@@ -241,15 +241,16 @@ The `defaultMinContextRatio` (default `0.1` = 10%) prevents switching when the l
 
 The plugin detects errors through `session.error` events (structured `statusCode` and `isRetryable` flags) and `session.status` events (message-based pattern matching for rate limits and transient errors).
 
-| Error type                  | Detection                                            | Action                                            |
-| --------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
-| **HTTP 401/402/403** (auth) | Status code in `IMMEDIATE_STATUS_CODES`              | Immediate fallback                                |
-| **Retryable errors**        | `isRetryable === true` from SDK                      | Backoff retry (2s → 4s → 8s…) then fallback       |
-| **Non-retryable errors**    | `isRetryable === false`, auth / model-not-found      | Immediate fallback                                |
-| **HTTP 429/5xx**            | Status code in `RETRYABLE_STATUS_CODES`              | Backoff retry then fallback                       |
-| **Permanent rate limit**    | Text patterns: "usage limit", "quota exceeded", etc. | Immediate fallback                                |
-| **Transient errors**        | Text patterns: "rate limit", "overloaded", etc.      | Allow SDK retry up to `maxRetries`, then fallback |
-| **Unknown errors**          | Default classification                               | Backoff retry then fallback _(safety net)_        |
+| Error type                                    | Detection                                                         | Action                                                                                 |
+| --------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| **HTTP 401/402/403** (auth)                   | Status code in `IMMEDIATE_STATUS_CODES`                           | Immediate fallback                                                                     |
+| **Retryable errors**                          | `isRetryable === true` from SDK                                   | Backoff retry (2s → 4s → 8s…) then fallback                                            |
+| **Non-retryable errors**                      | `isRetryable === false`, auth / model-not-found                   | Immediate fallback                                                                     |
+| **HTTP 429/5xx**                              | Status code in `RETRYABLE_STATUS_CODES`                           | Backoff retry then fallback                                                            |
+| **Permanent rate limit**                      | Text patterns: "usage limit", "quota exceeded", etc.              | Immediate fallback                                                                     |
+| **Transient errors**                          | Text patterns: "rate limit", "overloaded", etc.                   | Allow SDK retry up to `maxRetries`, then fallback                                      |
+| **Stream ended without a finish reason** (V1) | Assistant message completed with `finish: "unknown"` and no error | Counted like retries: past `maxRetries` the next request is refused and the chain runs |
+| **Unknown errors**                            | Default classification                                            | Backoff retry then fallback _(safety net)_                                             |
 
 On OpenCode V2, the retry hook provides no `isRetryable` flag: HTTP 401/402/403 and permanent rate-limit messages fall back immediately, and everything else gets backoff retry, then fallback. The transient text patterns are not used on V2.
 
@@ -266,6 +267,8 @@ With the default `maxRetries: 2`:
 The count is per request: once an answer succeeds, the next failure starts again at 2s. The model whose retries ran out is skipped by the chain until its cooldown expires, and a fallback model gets its own retries, so the chain moves on when the fallback model keeps failing too.
 
 Immediate fallback errors (quota, auth) skip retries entirely and go straight to the fallback chain.
+
+On OpenCode V1, a model stream that ends cleanly without a finish reason (no `finish_reason`, no `[DONE]`) produces no error event; OpenCode re-requests the same model on its own. The plugin counts those responses like retries: once they exceed `maxRetries`, it refuses the next request, which OpenCode reports back as an error, and the fallback chain takes over. Normal stops, tool calls and length limits carry a finish reason and are never counted, and a response that ran a tool call counts as progress even when its stream ends without one. OpenCode V2 reports such streams as errors itself, so the retry hook handles them.
 
 ### Fallback Chain
 

@@ -1,4 +1,5 @@
 import { normalizeAgentName } from "@/config/config";
+import { INVALID_TOOL_NAME } from "@/config/constants";
 import type { FallbackModel, LargeContextPhase, ResolvedModel } from "@/config/types";
 
 const activeFallbackParams = new Map<string, FallbackModel>();
@@ -31,6 +32,21 @@ interface FallbackRun {
 const fallbackRuns = new Map<string, FallbackRun>();
 /** Sessions the plugin itself aborted — lets session.error attribute MessageAbortedError. */
 const pluginAbortedSessions = new Map<string, number>();
+
+/**
+ * Responses that ended without a finish reason, per session. The host (OpenCode 1.19)
+ * reports no error for them and re-requests on its own, so the plugin only counts
+ * completed ones and, past maxRetries, refuses the next request for that model.
+ * Tool parts are tracked per message: a response that ran a tool call made progress
+ * and is never counted.
+ */
+interface CutStreamState {
+  readonly counted: Set<string>;
+  readonly toolParts: Map<string, { ran: boolean }>;
+  count: number;
+  refusedModel?: string;
+}
+const cutStreamSessions = new Map<string, CutStreamState>();
 
 const MAX_SELF_COMPACTION_CYCLES = 2;
 /** Marks older than this are stale and no longer attributed to the plugin. */
@@ -147,6 +163,67 @@ export function getFallbackRun(sessionID: string): FallbackRun {
 
 export function resetFallbackRun(sessionID: string): void {
   fallbackRuns.delete(sessionID);
+}
+
+function getCutStream(sessionID: string): CutStreamState {
+  let state = cutStreamSessions.get(sessionID);
+  if (!state) {
+    state = { counted: new Set<string>(), toolParts: new Map(), count: 0 };
+    cutStreamSessions.set(sessionID, state);
+  }
+  return state;
+}
+
+/**
+ * Records a tool part of an assistant message. A tool that ran (completed or errored) is
+ * progress; the host maps a call whose arguments did not parse to a tool named "invalid",
+ * which is not. Pending or running parts do not count: the host finishes tools before
+ * completing the message.
+ */
+export function noteToolPart(
+  sessionID: string,
+  messageID: string,
+  tool: string | undefined,
+  status: string | undefined,
+): void {
+  const state = getCutStream(sessionID);
+  const part = state.toolParts.get(messageID) ?? { ran: false };
+  if (tool !== INVALID_TOOL_NAME && (status === "completed" || status === "error")) {
+    part.ran = true;
+  }
+  state.toolParts.set(messageID, part);
+}
+
+/** True when the message ran at least one real tool call before it completed. */
+export function madeToolProgress(sessionID: string, messageID: string): boolean {
+  return cutStreamSessions.get(sessionID)?.toolParts.get(messageID)?.ran === true;
+}
+
+/** Counts a completed response without a finish reason once per message; returns the running count. */
+export function recordCutResponse(sessionID: string, messageID: string): number {
+  const state = getCutStream(sessionID);
+  if (!state.counted.has(messageID)) {
+    state.counted.add(messageID);
+    state.count++;
+  }
+  return state.count;
+}
+
+/** Makes the next chat.params request for `modelKey` fail instead of being sent. */
+export function armCutLimit(sessionID: string, modelKey: string): void {
+  getCutStream(sessionID).refusedModel = modelKey;
+}
+
+/** Consumes the refusal for `modelKey`; returns the counted responses, or undefined when not armed for it. */
+export function consumeCutLimit(sessionID: string, modelKey: string): number | undefined {
+  const state = cutStreamSessions.get(sessionID);
+  if (state?.refusedModel !== modelKey) return undefined;
+  state.refusedModel = undefined;
+  return state.count;
+}
+
+export function resetCutResponses(sessionID: string): void {
+  cutStreamSessions.delete(sessionID);
 }
 
 export function setSessionOriginalAgent(sessionID: string, agent: string): void {
@@ -273,6 +350,7 @@ export function cleanupSession(sessionID: string): void {
   nativeCompactionInFlight.delete(sessionID);
   pluginAbortedSessions.delete(sessionID);
   fallbackRuns.delete(sessionID);
+  cutStreamSessions.delete(sessionID);
 }
 
 export function setRegisteredAgents(agents: string[]): void {

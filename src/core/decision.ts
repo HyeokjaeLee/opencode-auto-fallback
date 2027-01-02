@@ -1,5 +1,6 @@
 import {
   CONTEXT_OVERFLOW_PATTERNS,
+  CUT_STREAM_ERROR_MARKER,
   IMMEDIATE_STATUS_CODES,
   PERMANENT_RATE_LIMIT_PATTERNS,
   PREFILL_NOT_SUPPORTED_PATTERNS,
@@ -58,4 +59,17 @@ export function isUnsupportedContentError(message: string): boolean {
 export function isPrefillNotSupportedError(message: string): boolean {
   const lower = message.toLowerCase();
   return PREFILL_NOT_SUPPORTED_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
+/** True for the error the plugin raises from chat.params after too many finish-less responses. */
+export function isCutStreamLimitMessage(message: string): boolean {
+  return message.includes(CUT_STREAM_ERROR_MARKER);
+}
+
+export function buildCutStreamLimitMessage(
+  modelKey: string,
+  count: number,
+  maxRetries: number,
+): string {
+  return `${CUT_STREAM_ERROR_MARKER}: ${modelKey} ended ${count} responses without one (maxRetries ${maxRetries}), falling back`;
 }

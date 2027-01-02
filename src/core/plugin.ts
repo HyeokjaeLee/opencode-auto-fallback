@@ -11,11 +11,13 @@ import {
   TOAST_DURATION_MS,
 } from "@/config/constants";
 import type { FallbackConfig } from "@/config/types";
+import { buildCutStreamLimitMessage } from "@/core/decision";
 import { handleLargeContextSwitch, shouldSkipLargeContextFallback } from "@/core/large-context";
 import { enforceCompactionBoundary } from "@/core/message";
 import type { PromptInputMessage } from "@/core/message";
 import { createEventHandler } from "@/hooks/events";
 import {
+  consumeCutLimit,
   deleteSessionCooldownModel,
   getAndClearCompactionTarget,
   getAndClearFallbackParams,
@@ -28,6 +30,7 @@ import {
   hasModelChanged,
   isRegisteredAgent,
   markNativeCompaction,
+  resetCutResponses,
   setCurrentModel,
   setModelContextLimit,
   setModelInputLimit,
@@ -42,6 +45,7 @@ import {
 } from "@/state/context-state";
 import { isModelInCooldown } from "@/state/provider-state";
 import { deactivateCooldown } from "@/state/session-state";
+import { isInternalHelperAgent, skipsChatParams } from "@/utils/agent";
 import { checkContextThreshold } from "@/utils/context";
 import { serializeError } from "@/utils/error";
 import { createLogger } from "@/utils/log";
@@ -207,6 +211,12 @@ export async function createPlugin(context: PluginInput): Promise<PluginHooks> {
 
     "chat.params": createChatParamsHandler(config, logger, context),
 
+    // eslint-disable-next-line @typescript-eslint/require-await -- the hook contract is async; the reset is synchronous
+    "chat.message": async (input) => {
+      // A new user message starts a fresh count of finish-less responses.
+      resetCutResponses(input.sessionID);
+    },
+
     "experimental.session.compacting": createCompactingHandler(config, logger),
 
     "experimental.chat.messages.transform": createMessagesTransformHandler(logger),
@@ -223,9 +233,36 @@ function createChatParamsHandler(
   context: PluginInput,
 ): (input: ChatParamsInput, output: ChatParamsOutput) => Promise<void> {
   return async (input: ChatParamsInput, output: ChatParamsOutput): Promise<void> => {
+    // Host-internal helper agents run in the user's session through this same hook. The
+    // title and summary requests skip it entirely; the compaction request keeps the model
+    // bookkeeping below (current model, limits, model-change handling) but, like the others,
+    // never owns the session's agent or triggers the cut-stream refusal.
+    if (skipsChatParams(input.agent)) return;
+    const helperAgent = isInternalHelperAgent(input.agent);
+
+    if (input.model && !helperAgent) {
+      const modelKey = formatModelKey({
+        providerID: input.model.providerID,
+        modelID: input.model.id,
+      });
+      const cutCount = consumeCutLimit(input.sessionID, modelKey);
+      if (cutCount !== undefined) {
+        // The host re-requests a response that ended without a finish reason and reports
+        // no error for it; failing the hook is the only way to stop the next request, and
+        // the host reports it back as session.error, which runs the fallback chain.
+        await logger.warn("Refusing request: too many responses without a finish reason", {
+          sessionID: input.sessionID,
+          model: modelKey,
+          count: cutCount,
+          maxRetries: config.maxRetries,
+        });
+        throw new Error(buildCutStreamLimitMessage(modelKey, cutCount, config.maxRetries));
+      }
+    }
+
     // Record the agent for ANY session so fallback re-sends keep the original agent,
     // even in default-only configs where no agent is registered (issue #3).
-    if (input.agent && !getSessionOriginalAgent(input.sessionID)) {
+    if (!helperAgent && input.agent && !getSessionOriginalAgent(input.sessionID)) {
       setSessionOriginalAgent(input.sessionID, input.agent);
     }
 
@@ -266,6 +303,8 @@ function createChatParamsHandler(
         });
 
         if (prev) {
+          // A different model starts with a fresh count of finish-less responses.
+          resetCutResponses(input.sessionID);
           const agent = getSessionOriginalAgent(input.sessionID) ?? input.agent;
           if (agent && isRegisteredAgent(agent)) {
             const lcfParsed = getAgentLargeContextModel(config, agent);
