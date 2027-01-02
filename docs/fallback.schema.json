@@ -51,13 +51,13 @@
     },
     "cooldownMs": {
       "type": "number",
-      "description": "Cooldown in milliseconds after a fallback (V1: after immediate fallbacks; V2: after every fallback, minimum 1000 ms)",
+      "description": "Cooldown in milliseconds after a fallback (V1: after immediate fallbacks, and for a model whose retries ran out; V2: after every fallback, minimum 1000 ms)",
       "default": 60000,
       "minimum": 0
     },
     "maxRetries": {
       "type": "number",
-      "description": "Maximum retry attempts with exponential backoff before switching to fallback chain",
+      "description": "Maximum retry attempts per request with exponential backoff before switching to fallback chain",
       "default": 2,
       "minimum": 0
     },

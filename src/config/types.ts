@@ -63,6 +63,7 @@ export interface SessionState {
   cooldownEndTime: number;
   backoffLevel: number;
   prefillRetryCount: number;
+  lastRetryAttempt: number;
 }
 
 export interface MessageInfo {
