@@ -45,7 +45,7 @@ export async function handleSessionError(
     error?: {
       name: string;
       data: {
-        message: string;
+        message?: string;
         statusCode?: number;
         isRetryable?: boolean;
         providerID?: string;
@@ -196,7 +196,7 @@ export async function handleSessionError(
   const phase = getLargeContextPhase(sessionID);
   if (
     phase === "summarizing" &&
-    err.data.message.includes("Tool call not allowed while generating summary")
+    err.data.message?.includes("Tool call not allowed while generating summary")
   ) {
     const agent = getSessionOriginalAgent(sessionID);
     const parsedModel = agent ? getAgentLargeContextModel(config, agent) : null;
@@ -237,7 +237,8 @@ export async function handleSessionError(
 
   const isAuthError = err.name === "ProviderAuthError";
   const isModelNotFoundError =
-    err.name === "ProviderModelNotFoundError" || err.data.message.includes("Model not found");
+    err.name === "ProviderModelNotFoundError" ||
+    Boolean(err.data.message?.includes("Model not found"));
   const statusCode: number | undefined = err.data.statusCode;
   const isRetryable: boolean | undefined =
     isAuthError || isModelNotFoundError ? false : err.data.isRetryable;
